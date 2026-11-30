@@ -93,12 +93,27 @@ jobs:
           [ -n "$plugin" ] || { echo "::error::$BUILT was not built"; exit 1; }
           if [ "$RUNNER_OS" = macOS ]; then
             # The app loads Qt from its own bundle, not from where Qt was installed here.
-            for fw in QtQuick QtWidgets QtOpenGL QtQml QtNetwork QtGui QtCore; do
-              old="$(otool -L "$plugin" | awk -v fw="$fw" '$1 ~ fw ".framework/" { print $1; exit }')"
-              [ -n "$old" ] || continue
-              install_name_tool -change "$old" \
-                "@executable_path/../Frameworks/${fw}.framework/Versions/A/${fw}" "$plugin"
+            # Rewrite every Qt framework the plugin loads, including ones it gets through
+            # another Qt module, not only the ones it links directly.
+            otool -L "$plugin" | awk 'NR > 1 && $1 ~ /\/Qt[A-Za-z0-9]+\.framework\// { print $1 }' |
+              while read -r old; do
+                fw="$(basename "$old")"
+                install_name_tool -change "$old" \
+                  "@executable_path/../Frameworks/${fw}.framework/Versions/A/${fw}" "$plugin"
+              done
+            # The rpath CMake adds points into this runner; the app does not need it.
+            otool -l "$plugin" | awk '$1 == "path" { print $2 }' | while read -r rpath; do
+              case "$rpath" in
+                "$RUNNER_TEMP"*|"$GITHUB_WORKSPACE"*) install_name_tool -delete_rpath "$rpath" "$plugin" ;;
+              esac
             done
+            left="$(otool -L "$plugin" | awk 'NR > 1 && $1 ~ /Qt[A-Za-z0-9]+\.framework/ && $1 !~ /^@executable_path\/\.\.\/Frameworks\// { print $1 }')"
+            if [ -n "$left" ]; then
+              echo "::error::Qt frameworks not rewritten to the app bundle:"; echo "$left"; exit 1
+            fi
+            if otool -l "$plugin" | awk '$1 == "path" { print $2 }' | grep -Fq -e "$RUNNER_TEMP" -e "$GITHUB_WORKSPACE"; then
+              echo "::error::The plugin still has an rpath into the runner"; exit 1
+            fi
             codesign -s - --force "$plugin"
             otool -L "$plugin"
           fi
@@ -112,9 +127,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Runs on every pull request too, so the assembly is not first run on a real tag.
+  assemble:
+    name: assemble
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: qmlinspector-*
+          path: dist
+          merge-multiple: true
+      - name: Check the files and write the checksums
+        run: |
+          cd dist
+          expected="$(printf '%s\n' \
+            "qmlinspector-qt$QT_VERSION-linux-x86_64.so" \
+            "qmlinspector-qt$QT_VERSION-macos-arm64.dylib" \
+            "qmlinspector-qt$QT_VERSION-windows-x86_64.dll" | sort)"
+          found="$(ls -1 | sort)"
+          if [ "$found" != "$expected" ]; then
+            echo "::error::dist/ does not hold exactly the three release files"
+            echo "Expected:"; echo "$expected"; echo "Found:"; echo "$found"
+            exit 1
+          fi
+          sha256sum qmlinspector-* > SHA256SUMS
+          cat SHA256SUMS
+      # The name does not match qmlinspector-*, so a re-run of this job does not download it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: release
-    needs: build
+    needs: assemble
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -123,15 +173,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: qmlinspector-*
+          name: release-files
           path: dist
-          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          sha256sum qmlinspector-* > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+          # status-app pins these files by tag and checksum, and a rebuild is not byte-identical.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::Release $GITHUB_REF_NAME already exists; push a new tag instead of re-running."
+            exit 1
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --generate-notes qmlinspector-* SHA256SUMS
+            --notes "Built against Qt $QT_VERSION." --generate-notes qmlinspector-* SHA256SUMS
