@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # The Qt version of the Status app. The plugin uses private Qt symbols, so an older Qt does not link.
-  QT_VERSION: 6.11.0
+  QT_VERSION: 6.12.1
   AQT_VERSION: 3.3.0
 
 jobs:
