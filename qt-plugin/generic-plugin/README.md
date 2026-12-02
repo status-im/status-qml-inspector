@@ -15,11 +15,11 @@ It has two users in [status-app](https://github.com/status-im/status-app):
 ## Build
 
 Needs Qt 6 (Core, Gui, Network, Qml, Quick, Widgets) and CMake 3.16 or newer.
-Build against the same Qt version as the app (6.11.0 for current status-app).
+Build against the same Qt version as the app (6.12.1 for current status-app).
 
 ```bash
 cmake -S qt-plugin/generic-plugin -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.11.0/gcc_64 -DQMLINSPECTOR_QUICKWIDGETS=OFF
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.1/gcc_64 -DQMLINSPECTOR_QUICKWIDGETS=OFF
 cmake --build build
 ```
 
@@ -34,7 +34,7 @@ warning then says what is left out:
 
 ```bash
 cmake -S qt-plugin/generic-plugin/tests -B build-tests -G Ninja \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.11.0/gcc_64
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.1/gcc_64
 cmake --build build-tests && ctest --test-dir build-tests
 ```
 

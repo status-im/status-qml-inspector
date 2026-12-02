@@ -27,7 +27,7 @@ defaults:
 
 env:
   # The Qt version of the Status app. The plugin uses private Qt symbols, so it is built for one version.
-  QT_VERSION: 6.11.0
+  QT_VERSION: 6.12.1
   # Not released yet: 3.3.0 does not know where Qt 6.11 for Windows is.
   AQT: git+https://github.com/miurahr/aqtinstall@5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7
 
